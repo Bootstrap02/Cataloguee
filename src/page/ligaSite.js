@@ -76,10 +76,33 @@ function createLigaSite({ page, targetUrl, winners = ['BAR', 'RMA'], fixturesPer
   }
 
   // ---- ODDS ---------------------------------------------------------------------------------------------------------
+  // Why a market did not open, in words (the opener records the reason; it used to be thrown away).
+  function whyNotOpened(opened) {
+    const e = opened.evidence || {};
+    const steps = (e.attempts || []).map((a) => a.via + (a.tagged && a.tagged.found === false ? `(${a.tagged.reason})` : '')).join(' > ');
+    return [opened.status, e.reason, e.error, e.lastState?.headerCategory ? `page header says "${e.lastState.headerCategory}"` : null, steps ? `steps: ${steps}` : null].filter(Boolean).join(' | ');
+  }
+
+  // Opens a market category. If it will not open, the reason is printed and saved (with a screenshot), the page is
+  // reloaded to a fresh state (the state the opener was proven from), and it is tried once more.
+  async function openCategory(category, round, fixture) {
+    for (let attempt = 1; attempt <= 2; attempt += 1) {
+      const opened = await market.openMarketCategory(category, { roundName: round.name, home: fixture.home, away: fixture.away }, { market: category });
+      if (opened.status === 'MARKET_CATEGORY_OPENED') return opened;
+      const why = whyNotOpened(opened);
+      log(`    ${category} would not open for ${fixture.home} v ${fixture.away} (try ${attempt}/2): ${why}`);
+      if (evidenceDir) {
+        try { fs.writeFileSync(path.join(evidenceDir, `open-${category.replace(/\W+/g, '-')}-${fixture.home}-${fixture.away}-try${attempt}.json`), JSON.stringify(opened, null, 2)); } catch (error) { /* evidence only */ }
+        await captureEvidence(`open-${category.replace(/\W+/g, '-')}-try${attempt}`);
+      }
+      if (attempt === 2) throw new Error(`Could not open ${category} for ${fixture.home} v ${fixture.away} (${why})`);
+      await reload();
+    }
+    return null;
+  }
+
   async function readHtFt(round, matches) {
-    const first = matches[0];
-    const opened = await market.openMarketCategory('HT/FT', { roundName: round.name, home: first.home, away: first.away }, { market: 'HT/FT' });
-    if (opened.status !== 'MARKET_CATEGORY_OPENED') throw new Error(`Could not open HT/FT (${opened.status}).`);
+    await openCategory('HT/FT', round, matches[0]);
     const out = [];
     for (const match of matches) {
       const result = await reader.readFixtureGrid(page, round.name, match.home, match.away, { expectedLabels: HT_FT_LABELS });
@@ -89,18 +112,25 @@ function createLigaSite({ page, targetUrl, winners = ['BAR', 'RMA'], fixturesPer
   }
 
   // The whole week's odds: nine HT/FT odds per fixture, plus the 6-0 (home) / 0-6 (away) odds for Barcelona and Real Madrid.
+  // ORDER matters: Correct Score FIRST on a fresh page (exactly how the live project always opened it), then a reload,
+  // then HT/FT from a fresh page too. Each category is opened from the state it was proven from.
   async function readRoundOdds(round) {
     await ensureLiga();
-    const fixtures = await readHtFt(round, round.matches);
-    for (const fixture of fixtures) {
+    const scores = {};
+    const withWinners = round.matches.filter((m) => winners.includes(m.home) || winners.includes(m.away));
+    for (const fixture of withWinners) {
       const labels = [];
       if (winners.includes(fixture.home)) labels.push('6-0');
       if (winners.includes(fixture.away)) labels.push('0-6');
-      if (!labels.length) continue;
-      const opened = await market.openMarketCategory('Correct Score', { roundName: round.name, home: fixture.home, away: fixture.away }, { market: 'Correct Score' });
-      if (opened.status !== 'MARKET_CATEGORY_OPENED') throw new Error(`Could not open Correct Score for ${fixture.home} v ${fixture.away} (${opened.status}).`);
+      await openCategory('Correct Score', round, fixture);
       const result = await reader.readFixtureGrid(page, round.name, fixture.home, fixture.away, { expectedLabels: labels });
-      fixture.correctScore = numbers(result.grid, ['6-0', '0-6']);
+      scores[`${fixture.home}-${fixture.away}`] = numbers(result.grid, ['6-0', '0-6']);
+    }
+    if (withWinners.length) await reload();
+    const fixtures = await readHtFt(round, round.matches);
+    for (const fixture of fixtures) {
+      const found = scores[`${fixture.home}-${fixture.away}`];
+      if (found) fixture.correctScore = found;
     }
     if (fixtures.length !== fixturesPerWeek) await captureEvidence(`odds-week-${round.number}-fixtures-${fixtures.length}`);
     return { week: round.number, roundName: round.name, collectedAt: new Date().toISOString(), fixtures };
