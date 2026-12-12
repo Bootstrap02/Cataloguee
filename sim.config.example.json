@@ -1,0 +1,5 @@
+{
+  "backendUrl": "https://your-backend.vercel.app",
+  "syncKey": "the same value as LALIGASIM_SYNC_KEY (or LALIGA_SYNC_KEY) on the backend",
+  "bankroll": 10000
+}

@@ -1,0 +1,23 @@
+{
+  "name": "laliga-sim",
+  "version": "1.0.0",
+  "description": "La Liga 6-0 strategy simulator for BetKing virtuals: reads odds and results headlessly, simulates the strategy as if bets were placed, and keeps the books. It never places a bet.",
+  "private": true,
+  "license": "UNLICENSED",
+  "engines": { "node": ">=18" },
+  "scripts": {
+    "setup": "node setup.js",
+    "odds": "node run-odds.js",
+    "results": "node run-results.js",
+    "status": "node status.js",
+    "login": "node login.js",
+    "sync:push": "node sync-cli.js push",
+    "sync:pull": "node sync-cli.js pull",
+    "sync:status": "node sync-cli.js status",
+    "demo": "node demo.js",
+    "test": "node --test test/*.test.js"
+  },
+  "dependencies": {
+    "playwright": "^1.49.0"
+  }
+}
