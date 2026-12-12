@@ -89,3 +89,4 @@ src/page/     headless browser + read-only page readers
 src/strategy/ laLigaStrategy.js (unchanged copy)
 data/         odds.json, sim-state.json, logs, evidence, backups   (git-ignored)
 ```
+# Old-Campusbuy
