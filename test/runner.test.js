@@ -26,7 +26,7 @@ function fakeSite({ upcoming, unreadable = new Set(), calls = [] }) {
   };
 }
 const quiet = () => {};
-const opts = { resultsWaitMs: 0, checkOdds: false, brief: true };
+const opts = { resultsWaitMs: 0, checkOdds: false, brief: true, fromNow: true };   // fromNow: the tests below that need a first run "from the upcoming round"
 
 test('weeksToSimulate goes round from week 38 back to week 1', () => {
   assert.deepEqual(weeksToSimulate(5, 5), []);
@@ -191,4 +191,64 @@ test('the odds check warns when the page shows other odds than the stored ones, 
   logs.length = 0;
   await runResults({ site: { ...fakeSite({ upcoming: 7 }), sampleUpcomingOdds: async () => { throw new Error('page broke'); } }, oddsStore, store, log: (l) => logs.push(l), options: { ...opts, checkOdds: true } });
   assert.match(logs.join('\n'), /Odds check skipped/);
+});
+
+
+// ---- the DEFAULT first run: start at the earliest stored week whose results the site still shows ----
+const noNow = { resultsWaitMs: 0, checkOdds: false, brief: true };   // no fromNow, no fromWeek
+function setupOnly(weeks) {
+  const s = setup();
+  const data = JSON.parse(fs.readFileSync(s.oddsStore.file));
+  for (let w = 1; w <= 38; w += 1) if (!weeks.includes(w)) delete data.weeks[String(w)];
+  fs.writeFileSync(s.oddsStore.file, JSON.stringify(data));
+  s.oddsStore = createOddsStore({ file: s.oddsStore.file });
+  return s;
+}
+
+test('DEFAULT first run (your case: odds for weeks 38,1,2,3,4; the site is about to play week 6): simulates 38,1,2,3,4 and stops at 5 for its missing odds', async () => {
+  const { oddsStore, store } = setupOnly([38, 1, 2, 3, 4]);
+  const logs = [];
+  const out = await runResults({ site: fakeSite({ upcoming: 6 }), oddsStore, store, log: (l) => logs.push(l), options: noNow });
+  assert.deepEqual(out.processed.map((p) => p.week), [38, 1, 2, 3, 4]);
+  assert.equal(out.stopped.code, 'ODDS_MISSING');
+  assert.equal(out.stopped.week, 5);
+  assert.equal(store.cursor.nextWeek, 5);
+  assert.equal(store.cursor.seasonsCompleted, 1);   // 38 -> 1 crossed
+  assert.equal(store.account.roundsPlayed, 5);
+  assert.match(logs.join('\n'), /Week 38: staked/);
+});
+
+test('every round reports the account balance after it, going down with stakes and up with wins', async () => {
+  const { oddsStore, store } = setupOnly([1, 2, 3]);
+  const logs = [];
+  await runResults({ site: fakeSite({ upcoming: 4 }), oddsStore, store, log: (l) => logs.push(l), options: { ...noNow, brief: false } });
+  const lines = logs.filter((l) => /ACCOUNT AFTER THIS ROUND/.test(l));
+  assert.equal(lines.length, 3);
+  assert.match(lines[0], /since the start of N10,000/);
+});
+
+test('the earliest weeks are skipped when the site no longer shows their results: the start moves to the first readable stored week', async () => {
+  const { oddsStore, store } = setupOnly([36, 37, 38, 1, 2, 3]);
+  const site = fakeSite({ upcoming: 5, unreadable: new Set([36, 37]) });
+  const out = await runResults({ site, oddsStore, store, log: quiet, options: noNow });
+  assert.deepEqual(out.processed.map((p) => p.week), [38, 1, 2, 3]);
+  assert.equal(out.stopped.week, 4);
+  // the results read while looking for the start are not read again
+  assert.equal(site.calls.filter((w) => w === 38).length, 1);
+});
+
+test('nothing readable: it explains and offers --from-now, and changes nothing', async () => {
+  const { oddsStore, store } = setupOnly([1, 2, 3]);
+  const out = await runResults({ site: fakeSite({ upcoming: 6, unreadable: new Set([1, 2, 3]) }), oddsStore, store, log: quiet, options: noNow });
+  assert.equal(out.stopped.code, 'NO_START_FOUND');
+  assert.match(out.stopped.reason, /--from-now/);
+  assert.equal(store.cursor.nextWeek, null);
+});
+
+test('with a whole season of odds the default start is the oldest finished week, and no --yes is needed for it', async () => {
+  const { oddsStore, store } = setup();
+  const out = await runResults({ site: fakeSite({ upcoming: 10 }), oddsStore, store, log: quiet, options: noNow });
+  assert.equal(out.processed[0].week, 11);   // the week after the upcoming one, a season ago
+  assert.equal(out.processed.length, 37);
+  assert.equal(out.stopped, null);
 });

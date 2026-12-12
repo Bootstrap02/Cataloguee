@@ -7,7 +7,7 @@ const signed = (value) => `${value < 0 ? '-' : '+'}${money(value)}`;
 const label = (won) => (won ? 'WON' : 'LOST');
 const score = (pair) => (pair ? `${pair.home}-${pair.away}` : '?');
 
-function formatRound(report, { roundNumber = null, oddsAt = null } = {}) {
+function formatRound(report, { roundNumber = null, oddsAt = null, account = null } = {}) {
   const lines = [];
   lines.push(`\n==== WEEK ${report.week}${roundNumber ? `  (simulated round #${roundNumber})` : ''} ${'='.repeat(30)}`);
   if (oddsAt) lines.push(`stored odds taken ${oddsAt.replace('T', ' ').slice(0, 16)}`);
@@ -41,6 +41,7 @@ function formatRound(report, { roundNumber = null, oddsAt = null } = {}) {
   lines.push('');
   lines.push(`  WON: ${[...report.winnersHit.map((code) => `${code} 6-0`), ...report.teamWinners].join(', ') || 'nothing'}`);
   lines.push(`  STAKED ${money(report.staked)}  |  RETURNED ${money(report.returned)}  |  NET ${signed(report.net)}`);
+  if (account) lines.push(`  >>> ACCOUNT AFTER THIS ROUND: ${account.balance < 0 ? '-' : ''}${money(account.balance)}   (${account.net === 0 ? 'level' : `${signed(account.net)} since the start of ${money(account.startingBalance)}`})`);
   return lines.join('\n');
 }
 

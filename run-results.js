@@ -5,7 +5,8 @@
 //   npm run results
 //   --show              watch the browser            --no-sync       do not talk to the backend
 //   --every 30          keep running, once every 30 minutes (keys: u = send now, r = run now, q = quit)
-//   --from-week N       first run only: where the simulation starts (default: the round about to be played)
+//   (default first run: starts at the EARLIEST stored week whose results the site still shows, and simulates up to the latest)
+//   --from-week N       first run only: start at this week instead      --from-now   first run only: start with the round about to be played
 //   --bankroll N        first run only: the starting balance of the simulated account (default 10000)
 //   --skip-week N       move past a week that can never be read (repeatable)       --brief   one line per week
 //   --reset             start the simulation over (a backup of the old state is kept)   --yes  confirm a long catch-up
@@ -25,7 +26,7 @@ const { createSyncManager } = require('./src/sync/syncManager');
 const { deviceId } = require('./src/device');
 
 async function main() {
-  const args = parseArgs(process.argv.slice(2), { booleans: ['show', 'sync', 'brief', 'reset', 'yes', 'force', 'check-odds'], multi: ['skip-week'] });
+  const args = parseArgs(process.argv.slice(2), { booleans: ['show', 'sync', 'brief', 'reset', 'yes', 'force', 'check-odds', 'from-now'], multi: ['skip-week'] });
   const config = createConfig();
   if (args.bankroll !== undefined) config.bankroll = numberArg(args.bankroll, 'bankroll', { min: 1 });
   const log = createLogger({ dir: config.logDir, name: 'results' });
@@ -54,6 +55,7 @@ async function main() {
   let wake = () => {};
   const site = createLigaSite({ page, targetUrl: config.targetUrl, winners: config.winners, fixturesPerWeek: config.fixturesPerWeek, evidenceDir: path.join(config.evidenceDir, `results-${Date.now()}`), log });
   const options = {
+    fromNow: Boolean(args['from-now']),
     fromWeek: numberArg(args['from-week'], 'from-week', { min: 1, max: 38, integer: true }) ?? null,
     skipWeeks: (args['skip-week'] || []).map((w) => numberArg(w, 'skip-week', { min: 1, max: 38, integer: true })),
     yes: Boolean(args.yes), brief: Boolean(args.brief), checkOdds: args['check-odds'] !== false, forceSync: Boolean(args.force),
