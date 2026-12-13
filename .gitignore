@@ -1,0 +1,11 @@
+# Dependencies
+node_modules/
+
+# Local config (holds the real sync key) — copy sim.config.example.json instead
+sim.config.json
+
+# Machine-local / bulk data — data/odds.json and data/sim-state.json are NOT ignored,
+# so they are tracked in git and travel with `git pull` to another PC.
+data/device-id.txt
+data/evidence/
+data/logs/

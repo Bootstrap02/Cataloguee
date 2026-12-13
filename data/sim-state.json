@@ -1,0 +1,59 @@
+{
+  "schema": 1,
+  "kind": "laliga-sim",
+  "createdAt": "2026-12-12T10:59:00.542Z",
+  "updatedAt": "2026-12-12T10:59:46.196Z",
+  "strategy": {
+    "winners": [
+      "BAR",
+      "RMA"
+    ],
+    "startBase": 5000,
+    "spreadDivisor": 20,
+    "bases": {
+      "BAR": 5000,
+      "RMA": 5000
+    },
+    "smallDeficits": {
+      "BAR": 0,
+      "RMA": 0
+    },
+    "shadow": 0,
+    "bank": 0,
+    "privateDef": {},
+    "bigDef": {},
+    "brokenTarget": {},
+    "open": null,
+    "settledRounds": []
+  },
+  "account": {
+    "startingBalance": 10000,
+    "balance": 10000,
+    "net": 0,
+    "totalStaked": 0,
+    "totalReturned": 0,
+    "lowestBalance": 10000,
+    "highestBalance": 10000,
+    "roundsPlayed": 0,
+    "roundsSkipped": 0,
+    "sixNilHits": {},
+    "protectWins": 0,
+    "bestRound": null,
+    "worstRound": null,
+    "lastWeek": null,
+    "updatedAt": null
+  },
+  "cursor": {
+    "nextWeek": 6,
+    "lastSettledWeek": null,
+    "roundCounter": 0,
+    "seasonsCompleted": 0
+  },
+  "ledger": [],
+  "sync": {
+    "version": 1,
+    "dirty": false,
+    "lastPushedAt": "2026-12-12T10:59:46.196Z",
+    "lastPulledAt": null
+  }
+}
