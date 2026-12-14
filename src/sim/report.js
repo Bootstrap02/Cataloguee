@@ -7,9 +7,9 @@ const signed = (value) => `${value < 0 ? '-' : '+'}${money(value)}`;
 const label = (won) => (won ? 'WON' : 'LOST');
 const score = (pair) => (pair ? `${pair.home}-${pair.away}` : '?');
 
-function formatRound(report, { roundNumber = null, oddsAt = null, account = null } = {}) {
+function formatRound(report, { roundNumber = null, season = null, oddsAt = null, account = null } = {}) {
   const lines = [];
-  lines.push(`\n==== WEEK ${report.week}${roundNumber ? `  (simulated round #${roundNumber})` : ''} ${'='.repeat(30)}`);
+  lines.push(`\n==== WEEK ${report.week}${roundNumber ? `  (simulated round #${roundNumber}${season ? `, season ${season}` : ''})` : ''} ${'='.repeat(30)}`);
   if (oddsAt) lines.push(`stored odds taken ${oddsAt.replace('T', ' ').slice(0, 16)}`);
   if (report.status === 'SKIPPED') {
     lines.push(`SKIPPED: ${report.reason}. Nothing staked, nothing settled.`);
@@ -79,8 +79,8 @@ function formatStatus({ store, oddsSummary, serverLine = null }) {
   lines.push(formatCarried(strategy));
   lines.push('');
   lines.push('PROGRESS');
-  lines.push(`  next week to simulate: ${cursor.nextWeek ?? 'not started (the first run starts at the round about to be played, or --from-week)'}   |  last settled: ${cursor.lastSettledWeek ?? '-'}   |  seasons completed: ${cursor.seasonsCompleted}`);
-  if (oddsSummary) lines.push(`  stored odds: ${oddsSummary.complete}/${oddsSummary.total} weeks${oddsSummary.missing.length ? `  (missing: ${compactWeeks(oddsSummary.missing)})` : '  (complete)'}`);
+  lines.push(`  next week expected: ${cursor.nextWeek ?? 'not started yet (the first run simulates the rounds in the Results window)'}   |  last simulated: ${cursor.lastSettledWeek ?? '-'}   |  seasons completed: ${cursor.seasonsCompleted}`);
+  if (oddsSummary) lines.push(`  stored odds: ${oddsSummary.complete}/${oddsSummary.total} fixtures${oddsSummary.missing.length ? `  (${oddsSummary.missing.length} missing)` : '  (the whole season)'}`);
   lines.push(`  backend: ${serverLine || (sync.version ? `last saved as version ${sync.version}${sync.dirty ? ', with newer changes NOT yet sent' : ', up to date'}` : 'nothing saved yet')}`);
   return lines.join('\n');
 }

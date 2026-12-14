@@ -9,3 +9,6 @@ sim.config.json
 data/device-id.txt
 data/evidence/
 data/logs/
+
+# reset backups
+data/backups/

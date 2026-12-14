@@ -1,192 +1,128 @@
-// One run of the RESULT CHECKER. It never opens a market and never bets: it only reads which week is about to be
-// played and the finished weeks' results, then simulates the strategy week by week on the STORED odds.
+// One run of the RESULT CHECKER. It never opens a market and never bets. One visit to the Results window gives the last
+// ~10 finished rounds ("cards": season id, week, every match's half-time and full-time score). The rounds not simulated yet
+// are taken OLDEST FIRST; for each one the stored odds of its fixtures give the stakes, the real scores give the outcome.
 //
-//   site   readUpcomingRound() -> { number, name, secondsLeft } | null
-//          readWeekResults(week) -> { ok, rows: [{home, away, halfTime, fullTime}], reason }
-//          sampleUpcomingOdds(round, count) -> [{ home, away, htft }]      (optional)
-//   Everything else (stores, sync, clock) is passed in, so the whole run is tested without a browser.
+//   site   readResultCards() -> { ok, cards: [{ id, leagueId, week, rows: [{home, away, halfTime, fullTime}] }] (newest first), reason }
+//          sampleUpcomingOdds(count) -> [{ home, away, htft }]      (optional: the "same odds as stored?" check)
+//   Everything else (stores, sync, clock) is passed in, so a whole run is tested without a browser.
 const { simulateWeek, resultsMap, SimError } = require('./simulate');
 const { applyRound } = require('./account');
 const { formatRound, formatAccount, formatCarried, compactWeeks, money, signed } = require('./report');
 const { compareOdds } = require('./oddsCheck');
-const { isValidWeek } = require('../strategy/seasonWeek');
+const { describeMissing } = require('../odds/oddsStore');
+const { nextWeek } = require('../strategy/seasonWeek');
 
 const TOTAL_WEEKS = 38;
 
-// the weeks from `next` up to (not including) `upcoming`, going round from 38 to 1: these are finished and not yet simulated
-function weeksToSimulate(next, upcoming) {
-  const count = (upcoming - next + TOTAL_WEEKS) % TOTAL_WEEKS;
-  return Array.from({ length: count }, (_, index) => ((next - 1 + index) % TOTAL_WEEKS) + 1);
-}
-
-// The weeks from the OLDEST finished one (the week after `upcoming`, a season ago) up to the newest, in time order.
-function chronologicalWeeks(upcoming) {
-  return Array.from({ length: TOTAL_WEEKS - 1 }, (_, index) => ((upcoming + index) % TOTAL_WEEKS) + 1);
-}
-
-// The earliest week that has stored odds and whose results can be read. Only the first week of each run of stored weeks is a
-// candidate (a week inside a run is reached by simulating forward from the start of it).
-async function findStartWeek({ site, oddsStore, upcoming, readCache, log, maxFailedReads = 8 }) {
-  const order = chronologicalWeeks(upcoming);
-  let failed = 0;
-  for (let i = 0; i < order.length; i += 1) {
-    if (!oddsStore.hasWeek(order[i]) || (i > 0 && oddsStore.hasWeek(order[i - 1]))) continue;
-    for (let j = i; j < order.length && oddsStore.hasWeek(order[j]); j += 1) {
-      const week = order[j];
-      const read = await site.readWeekResults(week);
-      if (read.ok) { readCache.set(week, read); return { week }; }
-      failed += 1;
-      log(`  Week ${week}: results not on the site any more (${String(read.reason || '').split('.')[0]}).`);
-      if (failed >= maxFailedReads) return { week: null, reason: `Tried ${failed} stored weeks and the site shows none of their results. If the Results window only keeps the latest weeks, start from now with  npm run results -- --from-now  or pick a week with  --from-week N.` };
-    }
-  }
-  return { week: null, reason: `None of the stored weeks has results on the site (stored odds: ${compactWeeks(oddsStore.completeWeeks())}). Collect more odds with  npm run odds, or start from the round about to be played with  npm run results -- --from-now.` };
-}
-
-async function runResults({ site, oddsStore, store, sync = null, log = console.log, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), now = Date.now, options = {} }) {
-  const opts = { fromWeek: null, fromNow: false, skipWeeks: [], yes: false, checkOdds: true, brief: false, resultsWaitMs: 60000, maxWeeksWithoutConfirm: 20, maxFailedProbes: 8, ...options };
-  const summary = { processed: [], skipped: [], stopped: null, pushed: null, oddsCheck: null, upcoming: null };
+async function runResults({ site, oddsStore, store, sync = null, log = console.log, options = {} }) {
+  const opts = { fromWeek: null, fromNow: false, skipWeeks: [], checkOdds: true, brief: false, ...options };
+  const summary = { processed: [], skipped: [], gaps: [], stopped: null, pushed: null, oddsCheck: null, cards: 0 };
+  const stop = (code, reason, extra = {}) => { summary.stopped = { code, reason, ...extra }; log(`\n${reason}`); return summary; };
 
   // ---- 0. the backend's newest state first (so any device can carry on) ----
   if (sync) {
     const start = await sync.startup({ force: opts.forceSync });
     if (start.status === 'pulled') log(`Backend: ${start.note} (version ${start.version}). Carrying on from it.`);
     else if (start.status === 'ok') log(`Backend: this device is up to date${start.version ? ` (version ${start.version})` : ''}${start.note ? `; ${start.note}` : ''}.`);
-    else {
-      summary.stopped = { code: start.status === 'conflict' ? 'SYNC_CONFLICT' : 'SYNC_UNREACHABLE', reason: start.message };
-      log(`\nBackend: ${start.message}\n  Fix the connection, or run without it: add --no-sync (only if you are sure this device has the newest state).`);
-      return summary;
-    }
+    else return stop(start.status === 'conflict' ? 'SYNC_CONFLICT' : 'SYNC_UNREACHABLE', `Backend: ${start.message}\n  Fix the connection, or run without it: add --no-sync (only if you are sure this device has the newest state).`);
   }
 
   // ---- 1. the stored odds ----
   const coverage = oddsStore.summary();
-  if (coverage.complete === 0) {
-    summary.stopped = { code: 'NO_ODDS', reason: 'No odds are stored yet. Run  npm run odds  first (it takes about 2 hours for the whole season).' };
-    log(`\n${summary.stopped.reason}`);
-    return summary;
-  }
-  log(`Stored odds: ${coverage.complete}/${coverage.total} weeks${coverage.missing.length ? ` (missing ${compactWeeks(coverage.missing)})` : ''}.`);
+  if (coverage.complete === 0) return stop('NO_ODDS', 'No odds are stored yet. Run  npm run odds  first (it takes about 2 hours for the whole season).');
+  log(`Stored odds: ${coverage.complete}/${coverage.total} fixtures${coverage.missing.length ? ` (missing ${describeMissing(coverage.missing)})` : ' (the whole season)'}.`);
 
-  // ---- 2. which week is about to be played ----
-  const upcoming = await site.readUpcomingRound();
-  if (!upcoming || !isValidWeek(upcoming.number)) {
-    summary.stopped = { code: 'WEEK_UNKNOWN', reason: 'Could not read which La Liga week is about to be played. Check the page (run with --show to watch it).' };
-    log(`\n${summary.stopped.reason}`);
-    return summary;
-  }
-  summary.upcoming = upcoming.number;
-  log(`The site is about to play Week ${upcoming.number}; finished weeks are the ones before it.`);
+  // ---- 2. ONE visit to the Results window: the last ~10 rounds ----
+  const read = await site.readResultCards();
+  if (!read.ok) return stop('RESULTS_UNAVAILABLE', `Could not read the Results window: ${read.reason} (a screenshot and the page text are in data/evidence/). Try  npm run results -- --show  to watch it.`);
+  const seen = new Set();
+  const chronological = [...read.cards].reverse().filter((card) => (seen.has(card.id) ? false : (seen.add(card.id), true)));   // oldest first, no duplicates
+  summary.cards = chronological.length;
+  if (!chronological.length) return stop('NO_CARDS', 'The Results window showed no finished round.');
+  const oldest = chronological[0];
+  const newest = chronological[chronological.length - 1];
+  log(`The Results window shows ${chronological.length} finished round${chronological.length === 1 ? '' : 's'}: Week ${oldest.week}${chronological.length > 1 ? ` to Week ${newest.week}` : ''} (season ${newest.leagueId}).`);
 
-  // ---- 3. where the simulation stands ----
-  // Results already read while looking for the start are kept, so no week is read twice.
-  const readCache = new Map();
-  let autoStart = false;
-  if (store.cursor.nextWeek === null) {
-    let start;
-    if (opts.fromWeek) {
-      if (!isValidWeek(opts.fromWeek)) throw new Error(`--from-week must be a week from 1 to ${TOTAL_WEEKS}.`);
-      start = opts.fromWeek;
-      log(`First run: the simulation starts at Week ${start} (your --from-week).`);
-    } else if (opts.fromNow) {
-      start = upcoming.number;
-      log(`First run: the simulation starts with the round about to be played (Week ${start}). Nothing earlier is simulated (--from-now).`);
+  // ---- 3. which of them are new ----
+  const cursor = store.cursor;
+  let fresh;
+  if (store.isFirstRun()) {
+    if (opts.fromNow) {
+      store.markSeen(newest);
+      log(`First run (--from-now): Week ${newest.week} is taken as already played. Only rounds after it will be simulated.`);
+      fresh = [];
+    } else if (opts.fromWeek) {
+      const index = chronological.findIndex((card) => card.week === opts.fromWeek);
+      if (index === -1) return stop('FROM_WEEK_NOT_IN_WINDOW', `Week ${opts.fromWeek} is not in the Results window any more (it shows Week ${oldest.week} to Week ${newest.week}).`);
+      fresh = chronological.slice(index);
+      log(`First run: the simulation starts at Week ${opts.fromWeek}.`);
     } else {
-      // DEFAULT: the earliest week that has stored odds AND whose results the site still shows. Everything from there
-      // up to the latest finished week is simulated, in order.
-      log('First run: looking for the earliest stored week whose results the site still shows...');
-      const found = await findStartWeek({ site, oddsStore, upcoming: upcoming.number, readCache, log, maxFailedReads: opts.maxFailedProbes });
-      if (!found.week) {
-        summary.stopped = { code: 'NO_START_FOUND', reason: found.reason };
-        log(`\n${found.reason}`);
-        return summary;
-      }
-      start = found.week;
-      autoStart = true;
-      log(`The simulation starts at Week ${start}.`);
+      fresh = chronological;
+      log(`First run: the simulation starts with the oldest round shown (Week ${oldest.week}).`);
     }
-    store.setStartWeek(start);
-  } else if (opts.fromWeek && opts.fromWeek !== store.cursor.nextWeek) {
-    summary.stopped = { code: 'ALREADY_STARTED', reason: `The simulation is already running and is at Week ${store.cursor.nextWeek}. --from-week only works on a first run. To start over use --reset.` };
-    log(`\n${summary.stopped.reason}`);
-    return summary;
-  }
-  const weeks = weeksToSimulate(store.cursor.nextWeek, upcoming.number);
-  if (weeks.length === 0) {
-    log(`\nUp to date: the next week to simulate is Week ${store.cursor.nextWeek}, which has not been played yet.`);
   } else {
-    if (weeks.length > opts.maxWeeksWithoutConfirm && !opts.yes && !autoStart) {
-      summary.stopped = { code: 'TOO_MANY_WEEKS', reason: `That would simulate ${weeks.length} weeks in one go (Week ${weeks[0]} to Week ${weeks[weeks.length - 1]}). That is a lot of history for one run, and it usually means the start week is wrong. If it is right, add --yes.` };
-      log(`\n${summary.stopped.reason}`);
-      return summary;
+    if (opts.fromWeek || opts.fromNow) return stop('ALREADY_STARTED', `The simulation is already running (last simulated: Week ${cursor.lastSettledWeek}). --from-week and --from-now only work on a first run. To start over use --reset.`);
+    const index = chronological.findIndex((card) => card.id === cursor.lastCardId);
+    if (index >= 0) fresh = chronological.slice(index + 1);
+    else { const done = new Set(cursor.settledIds || []); fresh = chronological.filter((card) => !done.has(card.id)); }
+    // rounds that left the window before they were read can never be recovered: say so
+    const expected = cursor.nextWeek ?? (cursor.lastSettledWeek ? nextWeek(cursor.lastSettledWeek).week : null);
+    if (fresh.length && expected) {
+      const missed = (fresh[0].week - expected + TOTAL_WEEKS) % TOTAL_WEEKS;
+      if (missed > 0) {
+        const weeks = Array.from({ length: missed }, (_, i) => ((expected - 1 + i) % TOTAL_WEEKS) + 1);
+        summary.gaps.push(...weeks);
+        log(`\nGAP: Week ${compactWeeks(weeks)} (${missed} round${missed === 1 ? '' : 's'}) left the Results window before they were read (it only keeps 10 rounds = 30 minutes). They cannot be simulated. Run every 25-30 minutes to avoid this.`);
+      }
     }
-    log(`Weeks to simulate: ${compactWeeks(weeks)} (${weeks.length}).`);
+  }
+  if (fresh.length === 0) {
+    if (!summary.stopped) log(`\nNothing new: the newest round in the window (Week ${newest.week}) is already simulated. The next one appears about every 3 minutes.`);
+  } else {
+    log(`New rounds to simulate: Week ${compactWeeks(fresh.map((card) => card.week))} (${fresh.length}).`);
   }
 
-  // ---- 4. week by week, in order. A problem stops the run AT that week: weeks are never skipped (the strategy is sequential) ----
-  for (let index = 0; index < weeks.length; index += 1) {
-    const week = weeks[index];
-    const isLast = index === weeks.length - 1;
+  // ---- 4. round by round, oldest first. A round that cannot be simulated stops the run AT it (later rounds depend on it) ----
+  for (const card of fresh) {
     const roundNumber = store.cursor.roundCounter + 1;
-
-    if (opts.skipWeeks.includes(week)) {
-      const report = { week, roundId: `R${roundNumber}-W${week}`, status: 'SKIPPED', reason: 'skipped by you (--skip-week)', staked: 0, returned: 0, net: 0, winnersHit: [], teamWinners: [] };
-      store.commitRound({ report, strategy: store.strategy, account: applyRound(store.account, report) });
-      summary.skipped.push(week);
-      log(`\nWeek ${week}: skipped as you asked. Nothing staked or settled.`);
+    if (opts.skipWeeks.includes(card.week)) {
+      const report = { week: card.week, roundId: `R${roundNumber}-W${card.week}`, status: 'SKIPPED', reason: 'skipped by you (--skip-week)', staked: 0, returned: 0, net: 0, winnersHit: [], teamWinners: [] };
+      store.commitRound({ report, strategy: store.strategy, account: applyRound(store.account, report), cardId: card.id });
+      summary.skipped.push(card.week);
+      log(`\nWeek ${card.week}: skipped as you asked. Nothing staked or settled.`);
       continue;
     }
-    const oddsWeek = oddsStore.getWeek(week);
-    if (!oddsStore.hasWeek(week)) {
-      summary.stopped = { code: 'ODDS_MISSING', week, reason: `The odds for Week ${week} are not stored. Run  npm run odds  to collect them. The next run carries on from Week ${week}.` };
-      log(`\nSTOPPED at Week ${week}: ${summary.stopped.reason}`);
-      break;
+    // the odds of THESE fixtures (a new season puts fixtures in other weeks, so they are looked up by fixture)
+    const { fixtures, missing } = oddsStore.fixturesFor(card.rows);
+    if (missing.length) {
+      return stop('ODDS_MISSING', `STOPPED at Week ${card.week}: no stored odds for ${describeMissing(missing)}. Collect them with  npm run odds, then run this again soon (a round stays in the Results window for about 30 minutes). Or move past this round with  --skip-week ${card.week}.`, { week: card.week });
     }
-
-    // the latest finished week can take ~30 seconds to be listed in the Results window: wait a little for it
-    const deadline = now() + (isLast ? opts.resultsWaitMs : 0);
-    let read;
-    for (;;) {
-      read = readCache.get(week) || await site.readWeekResults(week);
-      readCache.delete(week);
-      if (read.ok || now() >= deadline) break;
-      log(`  Week ${week} results are not listed yet; checking again in 10 seconds.`);
-      await sleep(10000);
-    }
-    if (!read.ok) {
-      summary.stopped = { code: 'RESULTS_UNAVAILABLE', week, reason: `${read.reason || 'The results could not be read.'} The next run carries on from Week ${week}.` };
-      log(`\nSTOPPED at Week ${week}: ${summary.stopped.reason}`);
-      break;
-    }
-
     let outcome;
     try {
-      outcome = simulateWeek({ state: store.strategy, week, roundId: `R${roundNumber}-W${week}`, oddsWeek, results: resultsMap(read.rows) });
+      outcome = simulateWeek({ state: store.strategy, week: card.week, roundId: `R${roundNumber}-W${card.week}`, oddsWeek: { week: card.week, roundName: `Week ${card.week}`, fixtures }, results: resultsMap(card.rows) });
     } catch (error) {
       if (!(error instanceof SimError)) throw error;
-      summary.stopped = { code: error.code, week, reason: `${error.message} The next run carries on from Week ${week}.` };
-      log(`\nSTOPPED at Week ${week}: ${summary.stopped.reason}`);
-      break;
+      return stop(error.code, `STOPPED at Week ${card.week}: ${error.message}`, { week: card.week });
     }
     const account = applyRound(store.account, outcome.report);
-    store.commitRound({ report: outcome.report, strategy: outcome.state, account });
-    summary.processed.push({ week, net: outcome.report.net, staked: outcome.report.staked, returned: outcome.report.returned, winnersHit: outcome.report.winnersHit, teamWinners: outcome.report.teamWinners });
+    store.commitRound({ report: outcome.report, strategy: outcome.state, account, cardId: card.id });
+    summary.processed.push({ week: card.week, net: outcome.report.net, staked: outcome.report.staked, returned: outcome.report.returned, winnersHit: outcome.report.winnersHit, teamWinners: outcome.report.teamWinners });
     if (opts.brief) {
-      log(`Week ${week}: staked ${money(outcome.report.staked)}, returned ${money(outcome.report.returned)}, net ${signed(outcome.report.net)}${outcome.report.winnersHit.length ? `  *** ${outcome.report.winnersHit.join(' & ')} 6-0 ***` : ''}${outcome.report.teamWinners.length ? `  (won: ${outcome.report.teamWinners.join(', ')})` : ''}  | balance ${money(account.balance)}`);
+      log(`Week ${card.week}: staked ${money(outcome.report.staked)}, returned ${money(outcome.report.returned)}, net ${signed(outcome.report.net)}${outcome.report.winnersHit.length ? `  *** ${outcome.report.winnersHit.join(' & ')} 6-0 ***` : ''}${outcome.report.teamWinners.length ? `  (won: ${outcome.report.teamWinners.join(', ')})` : ''}  | balance ${money(account.balance)}`);
     } else {
-      log(formatRound(outcome.report, { roundNumber, oddsAt: oddsWeek.collectedAt, account }));
+      log(formatRound(outcome.report, { roundNumber, season: card.leagueId, account }));
     }
   }
 
-  // ---- 5. are the stored odds still the odds on the page? ----
-  if (opts.checkOdds && typeof site.sampleUpcomingOdds === 'function' && oddsStore.hasWeek(upcoming.number)) {
+  // ---- 5. are the stored odds still the page's odds for the same fixtures? ----
+  if (opts.checkOdds && typeof site.sampleUpcomingOdds === 'function') {
     try {
-      const live = await site.sampleUpcomingOdds(upcoming, 3);
+      const live = await site.sampleUpcomingOdds(3);
       if (live.length) {
-        summary.oddsCheck = compareOdds(oddsStore.getWeek(upcoming.number), live);
+        summary.oddsCheck = compareOdds(oddsStore, live);
         const c = summary.oddsCheck;
-        if (c.differing.length === 0) log(`\nOdds check: ${c.identical}/${c.compared} fixtures of Week ${upcoming.number} show exactly the stored odds. Good.`);
-        else log(`\nOdds check WARNING: ${c.differing.length} of ${c.compared} fixtures of Week ${upcoming.number} show DIFFERENT odds from the stored ones (for example ${c.differing[0].fixture} ${c.differing[0].label}: stored ${c.differing[0].stored}, page ${c.differing[0].live}). If the odds change from season to season, the stored odds are only an approximation; collect them again with  npm run odds -- --reset.`);
+        if (c.differing.length === 0) log(`\nOdds check: ${c.identical}/${c.compared} fixtures of the coming round show exactly the odds stored for them. Good.`);
+        else { const d = c.differing[0]; log(`\nOdds check WARNING: ${c.differing.length} of ${c.compared} fixtures of the coming round show different odds from the ones stored for the same fixture (for example ${d.fixture} ${d.label}${d.stored ? `: stored ${d.stored}, page ${d.live}` : ''}). If the odds change from season to season the stored odds are only an approximation; collect them again with  npm run odds -- --reset.`); }
       }
     } catch (error) { log(`\n(Odds check skipped: ${String(error.message).split('\n')[0]})`); }
   }
@@ -210,4 +146,4 @@ async function runResults({ site, oddsStore, store, sync = null, log = console.l
   return summary;
 }
 
-module.exports = { runResults, weeksToSimulate };
+module.exports = { runResults };

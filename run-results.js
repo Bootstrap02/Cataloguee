@@ -5,11 +5,11 @@
 //   npm run results
 //   --show              watch the browser            --no-sync       do not talk to the backend
 //   --every 30          keep running, once every 30 minutes (keys: u = send now, r = run now, q = quit)
-//   (default first run: starts at the EARLIEST stored week whose results the site still shows, and simulates up to the latest)
-//   --from-week N       first run only: start at this week instead      --from-now   first run only: start with the round about to be played
+//   (first run, default: simulates every round the Results window shows, oldest first: the window keeps the last 10)
+//   --from-week N       first run only: start at this week of the window      --from-now   first run only: ignore the rounds shown now, simulate only later ones
 //   --bankroll N        first run only: the starting balance of the simulated account (default 10000)
 //   --skip-week N       move past a week that can never be read (repeatable)       --brief   one line per week
-//   --reset             start the simulation over (a backup of the old state is kept)   --yes  confirm a long catch-up
+//   --reset             start the simulation over (a backup of the old state is kept)
 //   --no-check-odds     skip the "are the stored odds still the page's odds" check       --force  settle a sync conflict
 const path = require('node:path');
 const { createConfig } = require('./src/config');
@@ -58,7 +58,7 @@ async function main() {
     fromNow: Boolean(args['from-now']),
     fromWeek: numberArg(args['from-week'], 'from-week', { min: 1, max: 38, integer: true }) ?? null,
     skipWeeks: (args['skip-week'] || []).map((w) => numberArg(w, 'skip-week', { min: 1, max: 38, integer: true })),
-    yes: Boolean(args.yes), brief: Boolean(args.brief), checkOdds: args['check-odds'] !== false, forceSync: Boolean(args.force),
+    brief: Boolean(args.brief), checkOdds: args['check-odds'] !== false, forceSync: Boolean(args.force),
   };
   let busy = false;
   if (every && process.stdin.isTTY) {
@@ -74,7 +74,7 @@ async function main() {
     do {
       busy = true;
       if (every) await site.reload().catch(() => {});
-      try { await runResults({ site, oddsStore, store, sync, log, options: { ...options, fromWeek: store.cursor.nextWeek === null ? options.fromWeek : null } }); } catch (error) { log(`\nRun failed: ${error.message}`); if (!every) process.exitCode = 1; }
+      try { await runResults({ site, oddsStore, store, sync, log, options: { ...options, fromWeek: store.isFirstRun() ? options.fromWeek : null, fromNow: store.isFirstRun() ? options.fromNow : false } }); } catch (error) { log(`\nRun failed: ${error.message}`); if (!every) process.exitCode = 1; }
       busy = false;
       if (every && !quit) {
         log(`\nNext run in ${every} minutes (${new Date(Date.now() + every * 60000).toLocaleTimeString()}).`);

@@ -18,7 +18,7 @@ function freshData({ baseStake, winners, bankroll }, now) {
     schema: 1, kind: 'laliga-sim', createdAt: at, updatedAt: at,
     strategy: createState({ baseStake, winners }),
     account: createAccount({ startingBalance: bankroll }),
-    cursor: { nextWeek: null, lastSettledWeek: null, roundCounter: 0, seasonsCompleted: 0 },
+    cursor: { nextWeek: null, lastSettledWeek: null, lastCardId: null, settledIds: [], roundCounter: 0, seasonsCompleted: 0 },
     ledger: [],
     sync: { version: 0, dirty: false, lastPushedAt: null, lastPulledAt: null },
   };
@@ -41,23 +41,32 @@ function createSimStore({ file, baseStake = 10000, winners = ['BAR', 'RMA'], ban
     save() { data.updatedAt = now().toISOString(); writeJsonAtomic(file, data); },
     reload() { data = readJson(file, null) || data; },
     // nothing has been simulated yet
+    // true until the first card has been simulated or marked seen
+    isFirstRun() { return !data.cursor.lastCardId && data.cursor.roundCounter === 0; },
     isFresh() { return data.cursor.roundCounter === 0 && data.account.roundsPlayed === 0 && data.account.roundsSkipped === 0; },
-    // The first run picks where the simulation starts (the round about to be played, or --from-week).
-    setStartWeek(week) { data.cursor.nextWeek = week; data.sync.dirty = true; store.save(); },
+    // Marks a results card as already seen WITHOUT simulating it (the --from-now start: only later rounds are simulated).
+    markSeen(card) {
+      const following = nextWeek(card.week);
+      data.cursor = { ...data.cursor, nextWeek: following.week, lastSettledWeek: card.week, lastCardId: card.id, settledIds: [...(data.cursor.settledIds || []), card.id].slice(-60) };
+      data.sync.dirty = true;
+      store.save();
+    },
     // One finished round: new strategy memory, new account, the cursor moves on, a money row is added. ONE write, so a
     // crash can never leave the strategy and the account out of step.
-    commitRound({ report, strategy, account }) {
+    commitRound({ report, strategy, account, cardId = null }) {
       const following = nextWeek(report.week);   // 38 rolls over to 1: a season is complete
       data.strategy = strategy;
       data.account = account;
       data.cursor = {
         nextWeek: following.week,
         lastSettledWeek: report.week,
+        lastCardId: cardId ?? data.cursor.lastCardId ?? null,
+        settledIds: cardId ? [...(data.cursor.settledIds || []), cardId].slice(-60) : (data.cursor.settledIds || []),
         roundCounter: data.cursor.roundCounter + 1,
         seasonsCompleted: data.cursor.seasonsCompleted + (following.rolledOver ? 1 : 0),
       };
       data.ledger = [...data.ledger, {
-        round: data.cursor.roundCounter, week: report.week, status: report.status,
+        round: data.cursor.roundCounter, week: report.week, season: cardId ? String(cardId).split('|')[0] : null, status: report.status,
         staked: report.staked, returned: report.returned, net: report.net, balance: account.balance,
         sixNil: report.winnersHit, protectWins: report.teamWinners.length, at: now().toISOString(),
       }].slice(-LEDGER_KEPT);

@@ -4,11 +4,11 @@ const fs = require('node:fs');
 const path = require('node:path');
 const reader = require('./laLigaReader');
 const { createMarketReader } = require('./marketReader');
-const { createResultsModalReader, setResultsCaptureDirectory } = require('./resultsModal');
+const { createResultsWindow } = require('./resultsWindow');
+const { LALIGA } = require('./league');
 const { parseWeek } = require('../strategy/seasonWeek');
 const { HT_FT_LABELS } = require('../odds/oddsStore');
 
-const ROUND_SWITCHER = '[data-testid^="round-switcher-button-"]';
 const timerSeconds = (text) => { const m = /(\d{1,2}):(\d{2})/.exec(text || ''); return m ? Number(m[1]) * 60 + Number(m[2]) : null; };
 const numbers = (grid, labels) => {
   const out = {};
@@ -20,9 +20,8 @@ function createLigaSite({ page, targetUrl, winners = ['BAR', 'RMA'], fixturesPer
   // the Kings Liga page has its own address: the Kings League one with kings-liga at the end
   const ligaUrl = /\/leagues\/[^/?#]+/.test(targetUrl) ? targetUrl.replace(/\/leagues\/[^/?#]+/, '/leagues/kings-liga') : targetUrl;
   const market = createMarketReader({ page, config: {} });
-  const resultsReader = createResultsModalReader({ page });
   let evidenceCount = 0;
-  if (evidenceDir) { fs.mkdirSync(evidenceDir, { recursive: true }); setResultsCaptureDirectory(evidenceDir); market.setCaptureDirectory(evidenceDir); }
+  if (evidenceDir) { fs.mkdirSync(evidenceDir, { recursive: true }); market.setCaptureDirectory(evidenceDir); }
 
   // page text + screenshot, so a page that does not look as expected can be understood and fixed afterwards
   async function captureEvidence(label) {
@@ -136,48 +135,50 @@ function createLigaSite({ page, targetUrl, winners = ['BAR', 'RMA'], fixturesPer
     return { week: round.number, roundName: round.name, collectedAt: new Date().toISOString(), fixtures };
   }
 
-  // A few fixtures' HT/FT odds of the upcoming round, for the "are the stored odds still the page's odds" check.
-  async function sampleUpcomingOdds(round, count = 3) {
-    await ensureLiga();
+  // A few fixtures' HT/FT odds of the round about to be played, for the "are the stored odds still the page's odds" check.
+  async function sampleUpcomingOdds(count = 3) {
+    const round = await readUpcomingRound();
+    if (!round) return [];
     return readHtFt(round, round.matches.slice(0, count));
   }
 
   // ---- RESULTS ------------------------------------------------------------------------------------------------------
-  async function selectWeekChip(week) {
-    return page.evaluate(({ selector, wanted }) => {
-      const chips = [...document.querySelectorAll(selector)];
-      const chip = chips.find((el) => new RegExp(`(^|\\D)${wanted}$`).test((el.textContent || '').replace(/\s+/g, ' ').trim()));
-      if (!chip) return false;
-      chip.click();
-      return true;
-    }, { selector: ROUND_SWITCHER, wanted: week });
+  // The proven Cataloguea reader: opens the Results window with a REAL mouse click on the list icon (a script click makes
+  // BetKing say "issue loading data"), scrolls it and collects the round cards: the last 10 rounds, newest first. Each
+  // card = season id + week + every match's half-time and full-time score.
+  const resultsWindow = createResultsWindow({
+    page, log, listUrl: ligaUrl,
+    evidence: async (name, text) => { if (evidenceDir) { try { fs.writeFileSync(path.join(evidenceDir, `${name}.txt`), `${text}\n`); } catch (error) { /* evidence only */ } } },
+    screenshot: async (name) => { if (evidenceDir) await page.screenshot({ path: path.join(evidenceDir, `${name}.png`) }); },
+  });
+
+  async function readResultCards() {
+    let lastError = null;
+    for (let attempt = 1; attempt <= 3; attempt += 1) {
+      try {
+        await ensureLiga();
+        const { cards } = await resultsWindow.readCards(LALIGA);
+        const complete = cards.filter((card) => card.complete);
+        if (!complete.length) throw new Error('the Results window showed no finished round');
+        return {
+          ok: true,
+          cards: complete.map((card) => ({
+            id: `${card.leagueId}|${card.week}`, leagueId: card.leagueId, week: card.week, clock: card.clock,
+            rows: card.rows.map((row) => ({ home: row.home, away: row.away, halfTime: { home: row.ht[0], away: row.ht[1] }, fullTime: { home: row.ft[0], away: row.ft[1] } })),
+          })),
+        };
+      } catch (error) {
+        lastError = error;
+        log(`  Results window problem (try ${attempt}/3): ${String(error.message).split('\n')[0]}`);
+        await captureEvidence(`results-failed-${attempt}`);
+        await resultsWindow.closeWindow().catch(() => {});
+        await reload().catch(() => {});
+      }
+    }
+    return { ok: false, reason: String(lastError?.message || 'unknown problem').split('\n')[0] };
   }
 
-  // One finished week's results: { ok, rows } or { ok: false, reason }. A week is accepted ONLY when the window
-  // itself says "Week N" and lists all fixtures. Three ways to get there, each checked against that text:
-  //   1. what the Results window shows now (the latest finished week, or every week if it lists several)
-  //   2. select that week's chip on the page, then read the window again
-  //   3. click a "Week N" control inside the window
-  async function readWeekResults(week) {
-    await ensureLiga();
-    const wanted = (pageResult) => pageResult.sections?.[week] || null;
-    let seen = [];
-    const attempt = async (how, options) => {
-      const result = await resultsReader.readResultsPage(options);
-      seen = Object.keys(result.sections || {}).map(Number);
-      const rows = wanted(result);
-      return rows && rows.length === fixturesPerWeek ? { ok: true, rows: rows.map((r) => ({ home: r.home, away: r.away, halfTime: r.halfTime, fullTime: r.fullTime })), how } : { ok: false, rows, how };
-    };
-    let outcome = await attempt('as shown');
-    if (!outcome.ok && await selectWeekChip(week)) { await page.waitForTimeout(800); outcome = await attempt('week chip'); }
-    if (!outcome.ok) outcome = await attempt('inside the window', { week });
-    if (outcome.ok) return outcome;
-    await captureEvidence(`results-week-${week}`);
-    const why = outcome.rows ? `Week ${week} lists ${outcome.rows.length} results instead of ${fixturesPerWeek}.` : `The Results window shows ${seen.length ? `Week ${seen.join(', ')}` : 'no week'}, not Week ${week} (not played yet, not listed yet, or the window cannot be switched to it).`;
-    return { ok: false, reason: `${why} Evidence saved in ${evidenceDir ?? 'no folder'}.` };
-  }
-
-  return { ensureLiga, reload, readUpcomingRound, readRoundOdds, sampleUpcomingOdds, readWeekResults, captureEvidence, ligaUrl };
+  return { ensureLiga, reload, readUpcomingRound, readRoundOdds, sampleUpcomingOdds, readResultCards, captureEvidence, ligaUrl };
 }
 
 module.exports = { createLigaSite, timerSeconds };

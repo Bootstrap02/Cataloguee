@@ -7,6 +7,7 @@ const { createSimStore } = require('../src/sim/simStore');
 const { createSyncManager } = require('../src/sync/syncManager');
 const { createBackendClient, SyncError } = require('../src/sync/backendClient');
 
+const seen = (store, week) => store.markSeen({ id: `S|${week - 1}`, week: week - 1 });   // leaves nextWeek = week
 const dir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'lls-'));
 function fakeServer() {
   const s = { version: 0, state: null, deviceId: null, puts: [] };
@@ -27,14 +28,14 @@ test('push saves, pull fetches, and a stale push is refused instead of overwriti
   const b = createSimStore({ file: path.join(dir(), 's.json') });
   const syncA = createSyncManager({ client: server.client, store: a, backupDir: dir() });
   const syncB = createSyncManager({ client: server.client, store: b, backupDir: dir() });
-  a.setStartWeek(4);
+  seen(a, 4);
   assert.deepEqual(await syncA.push(), { ok: true, version: 1 });
   assert.equal(a.sync.dirty, false);
   const start = await syncB.startup();               // device B has never synced: it takes the server's state
   assert.equal(start.status, 'pulled');
   assert.equal(b.cursor.nextWeek, 4);
-  a.setStartWeek(9); await syncA.push();            // A moves the server to version 2
-  b.setStartWeek(7);                                // B changes on top of version 1
+  seen(a, 9); await syncA.push();            // A moves the server to version 2
+  seen(b, 7);                                // B changes on top of version 1
   const refused = await syncB.push();
   assert.equal(refused.ok, false);
   assert.equal(refused.conflict, true);
@@ -46,7 +47,7 @@ test('push saves, pull fetches, and a stale push is refused instead of overwriti
 
 test('an unreachable backend is reported, not thrown, and local data is untouched', async () => {
   const store = createSimStore({ file: path.join(dir(), 's.json') });
-  store.setStartWeek(3);
+  seen(store, 3);
   const client = { getState: async () => { throw new SyncError('Cannot reach the backend', { network: true }); }, putState: async () => { throw new SyncError('Cannot reach the backend', { network: true }); } };
   const sync = createSyncManager({ client, store, backupDir: dir() });
   assert.equal((await sync.startup()).status, 'unreachable');

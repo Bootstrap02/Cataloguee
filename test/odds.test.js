@@ -4,13 +4,14 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { createOddsStore, validateWeek, oddsForStrategy } = require('../src/odds/oddsStore');
+const { seasonSchedule } = require('./synthetic');
 const { collectOdds } = require('../src/odds/oddsCollector');
 const { compareOdds } = require('../src/sim/oddsCheck');
 const { oddsWeek } = require('./synthetic');
 
 const tmpFile = () => path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'lls-')), 'odds.json');
 
-test('a complete week validates; every kind of gap is reported', () => {
+test('a complete round validates; every kind of gap is reported', () => {
   assert.deepEqual(validateWeek(oddsWeek(3)), []);
   const w = oddsWeek(3); delete w.fixtures[0].htft['1/X'];
   assert.match(validateWeek(w)[0], /HT\/FT odds missing for 1\/X/);
@@ -22,16 +23,29 @@ test('a complete week validates; every kind of gap is reported', () => {
   assert.ok(validateWeek(z).some((p) => /twice/.test(p)));
 });
 
-test('the store keeps weeks on disk, refuses incomplete ones, and lists what is missing', () => {
+test('the store files odds BY FIXTURE, keeps what it has, refuses incomplete rounds, and knows what is missing', () => {
   const file = tmpFile();
   const store = createOddsStore({ file });
-  store.saveWeek(oddsWeek(1)); store.saveWeek(oddsWeek(2));
-  const bad = oddsWeek(3); delete bad.fixtures[4].htft['2/X'];
+  assert.deepEqual(store.saveWeek(oddsWeek(1)), { added: 10 });
+  assert.deepEqual(store.saveWeek(oddsWeek(1)), { added: 0 });          // nothing stored twice, nothing overwritten
+  const bad = oddsWeek(2); delete bad.fixtures[4].htft['2/X'];
   assert.throws(() => store.saveWeek(bad), /not stored/);
-  assert.equal(store.missingWeeks().length, 36);
-  const again = createOddsStore({ file });
-  assert.deepEqual(again.completeWeeks(), [1, 2]);
-  assert.equal(again.summary().complete, 2);
+  assert.equal(store.storedCount(), 10);
+  assert.equal(store.missingFixtures().length, 370);
+  assert.equal(createOddsStore({ file }).storedCount(), 10);             // it is on disk
+  const first = oddsWeek(1).fixtures[0];
+  assert.ok(store.fixtureOdds(first.home, first.away));
+  assert.equal(store.fixtureOdds(first.away, first.home), null);         // the reverse fixture is another fixture
+});
+
+test('a round in ANOTHER season (same fixtures, other weeks) is looked up by fixture', () => {
+  const store = createOddsStore({ file: tmpFile() });
+  for (let w = 1; w <= 38; w += 1) store.saveWeek(oddsWeek(w));
+  assert.equal(store.isComplete(), true);
+  const other = seasonSchedule(4)[10];
+  const found = store.fixturesFor(other.map((f) => ({ home: f.home, away: f.away })));
+  assert.equal(found.fixtures.length, 10);
+  assert.deepEqual(found.missing, []);
 });
 
 test('odds for the strategy: 1/X for a home team, 2/X for an away team, 6-0 at home and 0-6 away', () => {
@@ -46,58 +60,53 @@ test('odds for the strategy: 1/X for a home team, 2/X for an away team, 6-0 at h
 
 function fakeClock() { let t = 0; return { now: () => t, sleep: async (ms) => { t += ms; } }; }
 
-test('the collector stores each round as it arrives, skips rounds that are too close to kick-off, and finishes at 38', async () => {
+test('the collector reads rounds as they come, across a season change, and stops when all 380 fixtures are stored', async () => {
   const store = createOddsStore({ file: tmpFile() });
   const clock = fakeClock();
-  let week = 20;               // starts mid-season, so the pass must wrap round 38 -> 1
-  let seconds = 150;
+  let season = 0; let week = 20; let seconds = 150;     // starts mid-season: the rest of this season, then the NEXT (reshuffled) season
   const site = {
     readUpcomingRound: async () => {
-      // each poll is 1s; a round lasts 150s then the next one starts
-      seconds -= 1; if (seconds <= 0) { week = week === 38 ? 1 : week + 1; seconds = 150; }
-      return { number: week, name: `Week ${week}`, secondsLeft: seconds, readAt: clock.now(), matches: [] };
+      seconds -= 1;
+      if (seconds <= 0) { if (week === 38) { week = 1; season += 1; } else week += 1; seconds = 150; }
+      const matches = seasonSchedule(season === 0 ? 0 : 6)[week - 1].map((f) => ({ home: f.home, away: f.away }));
+      return { number: week, name: `Week ${week}`, secondsLeft: seconds, readAt: clock.now(), matches };
     },
-    readRoundOdds: async (round) => { await clock.sleep(20000); return oddsWeek(round.number); },
+    readRoundOdds: async (round) => { await clock.sleep(20000); return oddsWeek(round.number, { fixtures: round.matches }); },
     reload: async () => {},
   };
-  const logs = [];
-  const out = await collectOdds({ site, store, log: (l) => logs.push(l), sleep: clock.sleep, now: clock.now, maxMs: 4 * 3600 * 1000 });
+  const out = await collectOdds({ site, store, log: () => {}, sleep: clock.sleep, now: clock.now, maxMs: 6 * 3600 * 1000 });
   assert.equal(out.status, 'COMPLETE');
-  assert.equal(store.completeWeeks().length, 38);
-  assert.ok(clock.now() < 3 * 3600 * 1000, 'a full season takes about two hours of page time');
+  assert.equal(store.storedCount(), 380);
 });
 
-test('odds read after the countdown ran out are not trusted, a page failure is retried, and the time limit stops it', async () => {
-  const store = createOddsStore({ file: tmpFile() });
-  const clock = fakeClock();
-  const site = {
-    readUpcomingRound: async () => ({ number: 5, name: 'Week 5', secondsLeft: 60, readAt: clock.now(), matches: [] }),
-    readRoundOdds: async () => { await clock.sleep(65000); return oddsWeek(5); },   // too slow: kick-off passed while reading
-    reload: async () => {},
-  };
-  const out = await collectOdds({ site, store, log: () => {}, sleep: clock.sleep, now: clock.now, maxMs: 10 * 60000 });
-  assert.equal(out.status, 'TIME_LIMIT');
-  assert.equal(store.completeWeeks().length, 0);
-});
-
-test('the collector stops cleanly when asked and never overwrites stored weeks', async () => {
+test('rounds whose fixtures are all stored are not read again; odds read after the countdown ran out are not trusted; the time limit stops it', async () => {
   const store = createOddsStore({ file: tmpFile() });
   store.saveWeek(oddsWeek(5));
-  const before = store.getWeek(5).collectedAt;
   const clock = fakeClock();
+  const matches = oddsWeek(5).fixtures.map((f) => ({ home: f.home, away: f.away }));
+  let reads = 0;
+  const skipSite = { readUpcomingRound: async () => ({ number: 5, name: 'Week 5', secondsLeft: 120, readAt: clock.now(), matches }), readRoundOdds: async () => { reads += 1; return oddsWeek(5); }, reload: async () => {} };
   let polls = 0;
-  const site = { readUpcomingRound: async () => ({ number: 5, name: 'Week 5', secondsLeft: 120, readAt: clock.now(), matches: [] }), readRoundOdds: async () => { throw new Error('must not read a stored week'); }, reload: async () => {} };
-  const out = await collectOdds({ site, store, log: () => {}, sleep: clock.sleep, now: clock.now, shouldStop: () => ++polls > 3 });
-  assert.equal(out.status, 'STOPPED');
-  assert.equal(store.getWeek(5).collectedAt, before);
+  const stopped = await collectOdds({ site: skipSite, store, log: () => {}, sleep: clock.sleep, now: clock.now, shouldStop: () => ++polls > 3 });
+  assert.equal(stopped.status, 'STOPPED');
+  assert.equal(reads, 0);
+  const next = oddsWeek(6).fixtures.map((f) => ({ home: f.home, away: f.away }));
+  const slow = { readUpcomingRound: async () => ({ number: 6, name: 'Week 6', secondsLeft: 60, readAt: clock.now(), matches: next }), readRoundOdds: async () => { await clock.sleep(65000); return oddsWeek(6); }, reload: async () => {} };
+  const out = await collectOdds({ site: slow, store, log: () => {}, sleep: clock.sleep, now: clock.now, maxMs: 10 * 60000 });
+  assert.equal(out.status, 'TIME_LIMIT');
+  assert.equal(store.storedCount(), 10);
 });
 
-test('compareOdds tolerates tiny rounding and flags real differences', () => {
+test('compareOdds tolerates tiny rounding, flags real differences, and flags fixtures it has no odds for', () => {
+  const store = createOddsStore({ file: tmpFile() });
   const w = oddsWeek(2);
+  store.saveWeek(w);
   const live = w.fixtures.slice(0, 2).map((f) => ({ home: f.home, away: f.away, htft: { ...f.htft } }));
-  assert.equal(compareOdds(w, live).differing.length, 0);
+  assert.equal(compareOdds(store, live).differing.length, 0);
   live[1].htft['2/X'] *= 1.2;
-  const r = compareOdds(w, live);
+  const r = compareOdds(store, live);
   assert.equal(r.identical, 1);
   assert.equal(r.differing[0].label, '2/X');
+  const unknown = compareOdds(store, [{ home: 'RMA', away: 'BAR', htft: {} }]);
+  assert.equal(unknown.differing[0].label, 'not stored');
 });

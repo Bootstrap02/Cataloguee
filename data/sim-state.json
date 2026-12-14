@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "kind": "laliga-sim",
-  "createdAt": "2026-12-12T10:59:00.542Z",
-  "updatedAt": "2026-12-12T10:59:46.196Z",
+  "createdAt": "2026-12-14T07:44:19.856Z",
+  "updatedAt": "2026-12-14T07:47:27.734Z",
   "strategy": {
     "winners": [
       "BAR",
@@ -15,45 +15,247 @@
       "RMA": 5000
     },
     "smallDeficits": {
-      "BAR": 0,
-      "RMA": 0
+      "BAR": 89,
+      "RMA": 62
     },
-    "shadow": 0,
-    "bank": 0,
-    "privateDef": {},
+    "shadow": 151,
+    "bank": 262,
+    "privateDef": {
+      "BAR": 208,
+      "RAY": 175,
+      "RST": 123,
+      "RMA": 239,
+      "ATH": 199,
+      "BET": 196,
+      "ATM": 220,
+      "DLC": 106,
+      "RSO": 195,
+      "VIL": 189,
+      "GET": 107,
+      "CEL": 12,
+      "SEV": 133,
+      "ESP": 117,
+      "ALV": 113,
+      "OSA": 113,
+      "VAL": 47,
+      "MLG": 74,
+      "ELC": 123,
+      "LEV": 111
+    },
     "bigDef": {},
-    "brokenTarget": {},
+    "brokenTarget": {
+      "GET": 0,
+      "ESP": 0,
+      "VAL": 0,
+      "CEL": 0
+    },
     "open": null,
-    "settledRounds": []
+    "settledRounds": [
+      "R1-W17",
+      "R2-W18",
+      "R3-W19",
+      "R4-W20",
+      "R5-W21",
+      "R6-W22",
+      "R7-W23",
+      "R8-W24",
+      "R9-W25",
+      "R10-W26",
+      "R11-W27"
+    ]
   },
   "account": {
     "startingBalance": 10000,
-    "balance": 10000,
-    "net": 0,
-    "totalStaked": 0,
-    "totalReturned": 0,
-    "lowestBalance": 10000,
-    "highestBalance": 10000,
-    "roundsPlayed": 0,
+    "balance": 7791,
+    "net": -2209,
+    "totalStaked": 3666,
+    "totalReturned": 1457,
+    "lowestBalance": 7791,
+    "highestBalance": 10026,
+    "roundsPlayed": 11,
     "roundsSkipped": 0,
     "sixNilHits": {},
-    "protectWins": 0,
-    "bestRound": null,
-    "worstRound": null,
-    "lastWeek": null,
-    "updatedAt": null
+    "protectWins": 4,
+    "bestRound": {
+      "week": 19,
+      "net": 119
+    },
+    "worstRound": {
+      "week": 21,
+      "net": -478
+    },
+    "lastWeek": 27,
+    "updatedAt": "2026-12-14T07:47:24.538Z"
   },
   "cursor": {
-    "nextWeek": 6,
-    "lastSettledWeek": null,
-    "roundCounter": 0,
+    "nextWeek": 28,
+    "lastSettledWeek": 27,
+    "lastCardId": "57475850|27",
+    "settledIds": [
+      "57475850|17",
+      "57475850|18",
+      "57475850|19",
+      "57475850|20",
+      "57475850|21",
+      "57475850|22",
+      "57475850|23",
+      "57475850|24",
+      "57475850|25",
+      "57475850|26",
+      "57475850|27"
+    ],
+    "roundCounter": 11,
     "seasonsCompleted": 0
   },
-  "ledger": [],
+  "ledger": [
+    {
+      "round": 1,
+      "week": 17,
+      "season": "57475850",
+      "status": "SETTLED",
+      "staked": 73,
+      "returned": 0,
+      "net": -73,
+      "balance": 9927,
+      "sixNil": [],
+      "protectWins": 0,
+      "at": "2026-12-14T07:45:03.283Z"
+    },
+    {
+      "round": 2,
+      "week": 18,
+      "season": "57475850",
+      "status": "SETTLED",
+      "staked": 20,
+      "returned": 0,
+      "net": -20,
+      "balance": 9907,
+      "sixNil": [],
+      "protectWins": 0,
+      "at": "2026-12-14T07:45:03.573Z"
+    },
+    {
+      "round": 3,
+      "week": 19,
+      "season": "57475850",
+      "status": "SETTLED",
+      "staked": 446,
+      "returned": 565,
+      "net": 119,
+      "balance": 10026,
+      "sixNil": [],
+      "protectWins": 2,
+      "at": "2026-12-14T07:45:03.576Z"
+    },
+    {
+      "round": 4,
+      "week": 20,
+      "season": "57475850",
+      "status": "SETTLED",
+      "staked": 407,
+      "returned": 0,
+      "net": -407,
+      "balance": 9619,
+      "sixNil": [],
+      "protectWins": 0,
+      "at": "2026-12-14T07:45:03.578Z"
+    },
+    {
+      "round": 5,
+      "week": 21,
+      "season": "57475850",
+      "status": "SETTLED",
+      "staked": 478,
+      "returned": 0,
+      "net": -478,
+      "balance": 9141,
+      "sixNil": [],
+      "protectWins": 0,
+      "at": "2026-12-14T07:45:03.579Z"
+    },
+    {
+      "round": 6,
+      "week": 22,
+      "season": "57475850",
+      "status": "SETTLED",
+      "staked": 797,
+      "returned": 589,
+      "net": -208,
+      "balance": 8933,
+      "sixNil": [],
+      "protectWins": 1,
+      "at": "2026-12-14T07:45:03.580Z"
+    },
+    {
+      "round": 7,
+      "week": 23,
+      "season": "57475850",
+      "status": "SETTLED",
+      "staked": 276,
+      "returned": 0,
+      "net": -276,
+      "balance": 8657,
+      "sixNil": [],
+      "protectWins": 0,
+      "at": "2026-12-14T07:45:03.581Z"
+    },
+    {
+      "round": 8,
+      "week": 24,
+      "season": "57475850",
+      "status": "SETTLED",
+      "staked": 233,
+      "returned": 0,
+      "net": -233,
+      "balance": 8424,
+      "sixNil": [],
+      "protectWins": 0,
+      "at": "2026-12-14T07:45:03.582Z"
+    },
+    {
+      "round": 9,
+      "week": 25,
+      "season": "57475850",
+      "status": "SETTLED",
+      "staked": 350,
+      "returned": 303,
+      "net": -47,
+      "balance": 8377,
+      "sixNil": [],
+      "protectWins": 1,
+      "at": "2026-12-14T07:45:03.583Z"
+    },
+    {
+      "round": 10,
+      "week": 26,
+      "season": "57475850",
+      "status": "SETTLED",
+      "staked": 192,
+      "returned": 0,
+      "net": -192,
+      "balance": 8185,
+      "sixNil": [],
+      "protectWins": 0,
+      "at": "2026-12-14T07:45:03.585Z"
+    },
+    {
+      "round": 11,
+      "week": 27,
+      "season": "57475850",
+      "status": "SETTLED",
+      "staked": 394,
+      "returned": 0,
+      "net": -394,
+      "balance": 7791,
+      "sixNil": [],
+      "protectWins": 0,
+      "at": "2026-12-14T07:47:24.538Z"
+    }
+  ],
   "sync": {
-    "version": 1,
+    "version": 3,
     "dirty": false,
-    "lastPushedAt": "2026-12-12T10:59:46.196Z",
+    "lastPushedAt": "2026-12-14T07:47:27.734Z",
     "lastPulledAt": null
   }
 }

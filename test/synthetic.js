@@ -26,6 +26,17 @@ function schedule(codes = LA_LIGA_CODES) {
   return [...rounds, ...rounds.map((fixtures) => fixtures.map((f) => ({ home: f.away, away: f.home })))];
 }
 
+// A season's 38 rounds. Seed 0 is the plain double round-robin; any other seed puts the SAME fixtures in DIFFERENT weeks,
+// which is what the real site does from one season to the next.
+function seasonSchedule(seed = 0) {
+  const base = schedule();
+  if (!seed) return base;
+  const random = lcg(seed * 31 + 7);
+  const order = base.map((_, index) => index);
+  for (let i = order.length - 1; i > 0; i -= 1) { const j = Math.floor(random() * (i + 1)); [order[i], order[j]] = [order[j], order[i]]; }
+  return order.map((index) => base[index]);
+}
+
 function oddsWeek(week, { winners = ['BAR', 'RMA'], seed = 1, fixtures = schedule()[week - 1], flat = null } = {}) {
   const random = lcg(seed * 1000 + week);
   return {
@@ -54,10 +65,22 @@ function resultRows(week, { seed = 1, fixtures = schedule()[week - 1], override 
   });
 }
 
+// What the Results window gives: round cards, newest first. weeks are listed oldest -> newest.
+function cardsFor(weeks, { season = '53162839', scheduleSeed = 0, seed = 1, override = {} } = {}) {
+  const sched = seasonSchedule(scheduleSeed);
+  const list = weeks.map((entry) => {
+    const week = typeof entry === 'number' ? entry : entry.week;
+    const leagueId = typeof entry === 'number' ? season : entry.season;
+    const fixtures = sched[week - 1];
+    return { id: `${leagueId}|${week}`, leagueId, week, clock: '18:25', rows: resultRows(week, { seed, fixtures, override: override[week] || {} }) };
+  });
+  return list.reverse();
+}
+
 function fullOddsStoreData(opts = {}) {
   const weeks = {};
   for (let week = 1; week <= 38; week += 1) weeks[String(week)] = oddsWeek(week, opts);
   return { schema: 1, league: 'laliga', updatedAt: '2026-12-11T10:00:00.000Z', weeks };
 }
 
-module.exports = { schedule, oddsWeek, resultRows, fullOddsStoreData, lcg };
+module.exports = { schedule, seasonSchedule, oddsWeek, resultRows, cardsFor, fullOddsStoreData, lcg };

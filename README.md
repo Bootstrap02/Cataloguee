@@ -13,16 +13,19 @@ There is no bet-slip, stake-entry or place-bet code in this project at all.
 
 | | what it does | how long |
 |---|---|---|
-| `npm run odds` | Reads every round's odds for a whole season: all nine HT/FT odds of every fixture, plus the 6-0 / 0-6 odds of Barcelona and Real Madrid. Saves them in `data/odds.json`. **Local only, nothing is sent to the backend.** | ~2 hours (38 rounds). Resumable: run again and it collects only what is missing. |
-| `npm run results` | Reads which week is about to be played and the finished weeks' results, simulates every finished week **in order** on the stored odds, prints the books, and sends the state to the backend. | about a minute. Run it every 25-30 minutes. |
+| `npm run odds` | Reads the odds of every round: all nine HT/FT odds of every fixture, plus the 6-0 / 0-6 odds of Barcelona and Real Madrid. Saves them **by fixture** (e.g. "Real Madrid v Sevilla") in `data/odds.json`. A season is 380 fixtures. **Local only, nothing is sent to the backend.** | ~2 hours. Resumable. It stops by itself when all 380 fixtures are stored. |
+| `npm run results` | **One visit to the Results window takes all the rounds it shows (the last 10 = 30 minutes).** Every round not simulated yet is simulated, oldest first, on the stored odds of its fixtures; the books are printed after each round; the state is sent to the backend. | about a minute. Run it every 25-30 minutes, or `-- --every 30`. |
+
+Odds are filed by fixture, not by week number, because every season plays the same 380 fixtures but puts them in different weeks.
+An odds file from the first version (by week) is converted automatically.
 
 ## Setup (once)
 
 ```
 npm install
 npm run setup          # backend address, sync key, starting balance of the simulated account (default N10,000)
-npm run odds           # leave it for the ~2 hours
-npm run results        # first run: starts simulating from the round about to be played
+npm run odds           # leave it for the ~2 hours (skip it if data/odds.json already has the whole season)
+npm run results        # first run: simulates every round the Results window shows
 ```
 Needs Node 18+ and Google Chrome (or `npx playwright install chromium` and `SIM_BROWSER_CHANNEL=chromium`).
 If BetKing ever asks for a login: `npm run login` (a visible window, log in once; headless runs reuse it).
@@ -51,8 +54,10 @@ ACCOUNT (simulated)
 - A bet is placed when its stake is at least N10. An option under N10 is not bet, still counts as a loss and carries forward.
 - A winning option repays its whole ticket (normal + big stake) at its odds. A 6-0 resets only that winner.
 - **Difference from real life:** every bet that *can* be placed is treated as placed. A real round can run out of time.
-- Weeks are simulated strictly in order and never skipped. If a week's odds or results are missing, the run stops AT that
-  week and the next run carries on from it. (`--skip-week N` moves past a week that can never be read.)
+- Rounds are simulated strictly oldest first, each exactly once (a round is recognised by its season id + week). If a round's odds
+  are missing the run stops AT it; run `npm run odds`, then run again soon, while the round is still in the window.
+  If more than 30 minutes pass, rounds fall out of the window: the run says `GAP: Week x-y` and those rounds cannot be simulated.
+  (`--skip-week N` moves past a round on purpose.)
 
 ## Backend
 
@@ -64,29 +69,26 @@ automatically takes over from the newest backend state.
 - `npm run results -- --no-sync` skips the backend. `npm run sync:push | sync:pull | sync:status` (add `-- --force` to settle a conflict).
 - `npm run results -- --every 30` keeps running every 30 minutes; keys: **u** send now, **r** run now, **q** quit.
 - `npm run results -- --reset` starts the simulation over (the old state is backed up).
+- First-run choices: default = every round in the window; `--from-week N` = start at week N of the window; `--from-now` = ignore the rounds shown now, simulate only later ones.
 
 ## Assumptions to check on the first real runs
 
-1. **The odds of a fixture stay the same from season to season.** The stored odds are reused for every later season.
-   Each results run compares the upcoming round's odds with the stored ones and prints a WARNING if they differ.
-   If they do, the simulation is only an approximation; collect again with `npm run odds -- --reset`.
-2. **The Results window can be read for earlier weeks.** The latest finished week is read as the live system does. Older
-   weeks are read through the week chips or a "Week N" control inside the window; a week is accepted only when the window
-   itself says "Week N" and lists all 10 fixtures. If it cannot, the run stops there and saves a screenshot + page text
-   in `data/evidence/`. Running every 25-30 minutes keeps catch-ups short.
-3. Browser parts (headless reading, week selection) could not be tried against the live site while building this, so the
-   first odds and results runs are where selector surprises, if any, will show. Everything else is covered by
-   `npm test` (36 tests, no browser needed).
+1. **A fixture keeps its odds from one season to the next.** Each results run compares the coming round's odds with the odds
+   stored for the same fixtures and prints a WARNING if they differ. If they do, the simulation is only an approximation;
+   collect again with `npm run odds -- --reset`.
+2. **The Results window is read with the proven Cataloguea reader** (real mouse click on the list icon, scroll, round cards).
+   If it cannot be read the run says why and saves a screenshot + page text in `data/evidence/`.
+3. The headless browser parts cannot be tried without the live site, so they are where surprises show first. Everything else is
+   covered by `npm test` (no browser needed).
 
 ## Layout
 
 ```
 run-odds.js  run-results.js  status.js  sync-cli.js  setup.js  login.js  demo.js
-src/odds/     oddsStore.js (local odds, strict validation)  oddsCollector.js (the 2-hour loop)
+src/odds/     oddsStore.js (local odds by fixture, strict validation)  oddsCollector.js (the 2-hour loop)
 src/sim/      simulate.js (one week)  account.js  runner.js (a results run)  simStore.js  report.js  oddsCheck.js
 src/sync/     backendClient.js  syncManager.js
-src/page/     headless browser + read-only page readers
+src/page/     headless browser + read-only page readers (resultsWindow.js / resultsCards.js are the proven Cataloguea reader)
 src/strategy/ laLigaStrategy.js (unchanged copy)
 data/         odds.json, sim-state.json, logs, evidence, backups   (git-ignored)
 ```
-# Old-Campusbuy
