@@ -3,6 +3,8 @@ const pad = (value, width) => String(value).padEnd(width);
 const padL = (value, width) => String(value).padStart(width);
 
 const money = (value) => `N${Math.round(Math.abs(value)).toLocaleString('en-US')}`;
+// Bright green (bold, ANSI 92) for the current balance, on a real terminal only: piped output, tests and log files stay plain (NO_COLOR / TERM=dumb also turn it off).
+const brightGreen = (text) => (process.stdout.isTTY && !process.env.NO_COLOR && process.env.TERM !== 'dumb' ? `\x1b[1;92m${text}\x1b[0m` : text);
 const signed = (value) => `${value < 0 ? '-' : '+'}${money(value)}`;
 const label = (won) => (won ? 'WON' : 'LOST');
 const score = (pair) => (pair ? `${pair.home}-${pair.away}` : '?');
@@ -41,14 +43,14 @@ function formatRound(report, { roundNumber = null, season = null, oddsAt = null,
   lines.push('');
   lines.push(`  WON: ${[...report.winnersHit.map((code) => `${code} 6-0`), ...report.teamWinners].join(', ') || 'nothing'}`);
   lines.push(`  STAKED ${money(report.staked)}  |  RETURNED ${money(report.returned)}  |  NET ${signed(report.net)}`);
-  if (account) lines.push(`  >>> ACCOUNT AFTER THIS ROUND: ${account.balance < 0 ? '-' : ''}${money(account.balance)}   (${account.net === 0 ? 'level' : `${signed(account.net)} since the start of ${money(account.startingBalance)}`})`);
+  if (account) lines.push(`  >>> ACCOUNT AFTER THIS ROUND: ${brightGreen(`${account.balance < 0 ? '-' : ''}${money(account.balance)}`)}   (${account.net === 0 ? 'level' : `${signed(account.net)} since the start of ${money(account.startingBalance)}`})`);
   return lines.join('\n');
 }
 
 function formatAccount(account) {
   const lines = ['ACCOUNT (simulated)'];
   lines.push(`  started with     ${money(account.startingBalance)}`);
-  lines.push(`  balance now      ${account.balance < 0 ? '-' : ''}${money(account.balance)}`);
+  lines.push(`  balance now      ${brightGreen(`${account.balance < 0 ? '-' : ''}${money(account.balance)}`)}`);
   lines.push(`  NET PROFIT/LOSS  ${account.net === 0 ? 'N0' : signed(account.net)}   ${account.net < 0 ? '(losing)' : account.net > 0 ? '(winning)' : ''}`);
   const needed = Math.max(0, account.startingBalance - account.lowestBalance);
   lines.push(`  lowest point     ${account.lowestBalance < 0 ? '-' : ''}${money(account.lowestBalance)}  (${needed > 0 ? `${money(needed)} below the start` : 'never below the start'}); highest ${money(account.highestBalance)}`);
@@ -100,4 +102,4 @@ function compactWeeks(weeks) {
   return out.join(', ');
 }
 
-module.exports = { formatRound, formatAccount, formatCarried, formatStatus, compactWeeks, money, signed };
+module.exports = { formatRound, formatAccount, formatCarried, formatStatus, compactWeeks, money, signed, brightGreen };

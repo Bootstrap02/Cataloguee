@@ -14,7 +14,7 @@ function createLogger({ dir, name }) {
   }
   const log = (line = '') => {
     console.log(line);
-    if (stream) stream.write(`${line}\n`);
+    if (stream) stream.write(`${String(line).replace(/\x1b\[[0-9;]*m/g, '')}\n`);   // plain text in the file: no ANSI colour codes
   };
   log.file = file;
   log.close = () => new Promise((resolve) => { if (stream) stream.end(resolve); else resolve(); });

@@ -7,7 +7,7 @@
 //   Everything else (stores, sync, clock) is passed in, so a whole run is tested without a browser.
 const { simulateWeek, resultsMap, SimError } = require('./simulate');
 const { applyRound } = require('./account');
-const { formatRound, formatAccount, formatCarried, compactWeeks, money, signed } = require('./report');
+const { formatRound, formatAccount, formatCarried, compactWeeks, money, signed, brightGreen } = require('./report');
 const { compareOdds } = require('./oddsCheck');
 const { describeMissing } = require('../odds/oddsStore');
 const { nextWeek } = require('../strategy/seasonWeek');
@@ -108,7 +108,7 @@ async function runResults({ site, oddsStore, store, sync = null, log = console.l
     store.commitRound({ report: outcome.report, strategy: outcome.state, account, cardId: card.id });
     summary.processed.push({ week: card.week, net: outcome.report.net, staked: outcome.report.staked, returned: outcome.report.returned, winnersHit: outcome.report.winnersHit, teamWinners: outcome.report.teamWinners });
     if (opts.brief) {
-      log(`Week ${card.week}: staked ${money(outcome.report.staked)}, returned ${money(outcome.report.returned)}, net ${signed(outcome.report.net)}${outcome.report.winnersHit.length ? `  *** ${outcome.report.winnersHit.join(' & ')} 6-0 ***` : ''}${outcome.report.teamWinners.length ? `  (won: ${outcome.report.teamWinners.join(', ')})` : ''}  | balance ${money(account.balance)}`);
+      log(`Week ${card.week}: staked ${money(outcome.report.staked)}, returned ${money(outcome.report.returned)}, net ${signed(outcome.report.net)}${outcome.report.winnersHit.length ? `  *** ${outcome.report.winnersHit.join(' & ')} 6-0 ***` : ''}${outcome.report.teamWinners.length ? `  (won: ${outcome.report.teamWinners.join(', ')})` : ''}  | balance ${brightGreen(money(account.balance))}`);
     } else {
       log(formatRound(outcome.report, { roundNumber, season: card.leagueId, account }));
     }
